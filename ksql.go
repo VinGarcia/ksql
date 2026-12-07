@@ -16,16 +16,14 @@ import (
 	"github.com/vingarcia/ksql/sqldialect"
 )
 
-var selectQueryCache = initializeQueryCache()
-
-func initializeQueryCache() map[string]*sync.Map {
-	cache := map[string]*sync.Map{}
-	for dname := range sqldialect.SupportedDialects {
-		cache[dname] = &sync.Map{}
-	}
-
-	return cache
+// selectQueryCacheKey partitions the cache per dialect because column escaping varies between them.
+// Keying by DriverName() also lets custom dialects unknown to sqldialect.SupportedDialects use the cache.
+type selectQueryCacheKey struct {
+	structType reflect.Type
+	driver     string
 }
+
+var selectQueryCache = &sync.Map{}
 
 // DB represents the KSQL client responsible for
 // interfacing with the "database/sql" package implementing
@@ -180,7 +178,7 @@ func (c DB) Query(
 	}
 
 	if firstToken == "FROM" {
-		selectPrefix, err := buildSelectQuery(c.dialect, structType, info, selectQueryCache[c.dialect.DriverName()])
+		selectPrefix, err := buildSelectQuery(c.dialect, structType, info)
 		if err != nil {
 			return err
 		}
@@ -272,7 +270,7 @@ func (c DB) QueryOne(
 	}
 
 	if firstToken == "FROM" {
-		selectPrefix, err := buildSelectQuery(c.dialect, tStruct, info, selectQueryCache[c.dialect.DriverName()])
+		selectPrefix, err := buildSelectQuery(c.dialect, tStruct, info)
 		if err != nil {
 			return err
 		}
@@ -347,7 +345,7 @@ func (c DB) QueryChunks(
 	}
 
 	if firstToken == "FROM" {
-		selectPrefix, err := buildSelectQuery(c.dialect, structType, info, selectQueryCache[c.dialect.DriverName()])
+		selectPrefix, err := buildSelectQuery(c.dialect, structType, info)
 		if err != nil {
 			return err
 		}
@@ -1200,9 +1198,9 @@ func buildSelectQuery(
 	dialect sqldialect.Provider,
 	structType reflect.Type,
 	info structs.StructInfo,
-	selectQueryCache *sync.Map,
 ) (query string, err error) {
-	if data, found := selectQueryCache.Load(structType); found {
+	cacheKey := selectQueryCacheKey{structType: structType, driver: dialect.DriverName()}
+	if data, found := selectQueryCache.Load(cacheKey); found {
 		if selectQuery, ok := data.(string); !ok {
 			return "", fmt.Errorf("invalid cache entry, expected type string, found %T", data)
 		} else {
@@ -1219,7 +1217,7 @@ func buildSelectQuery(
 		query = buildSelectQueryForPlainStructs(dialect, structType, info)
 	}
 
-	selectQueryCache.Store(structType, query)
+	selectQueryCache.Store(cacheKey, query)
 	return query, nil
 }
 

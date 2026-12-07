@@ -3778,7 +3778,7 @@ func mustBuildSelectQuery(t *testing.T,
 	structInfo, err := structs.GetTagInfo(structType)
 	tt.AssertNoErr(t, err)
 
-	selectPrefix, err := buildSelectQuery(dialect, structType, structInfo, selectQueryCache[dialect.DriverName()])
+	selectPrefix, err := buildSelectQuery(dialect, structType, structInfo)
 	tt.AssertNoErr(t, err)
 
 	return selectPrefix + query
