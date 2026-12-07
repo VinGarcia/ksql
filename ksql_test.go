@@ -573,3 +573,65 @@ func TestExecFromBuilder(t *testing.T) {
 		tt.AssertErrContains(t, err, "adapter exec error")
 	})
 }
+
+func TestSelectQueryCacheWithCustomDialect(t *testing.T) {
+	ctx := context.Background()
+
+	type testUser struct {
+		Name string `ksql:"name"`
+		Age  int    `ksql:"age"`
+	}
+
+	// brokenDialect has a DriverName() that is not in sqldialect.SupportedDialects,
+	// which used to cause a nil-map panic when the select prefix was built.
+	newDB := func(t *testing.T, capturedQuery *string) DB {
+		c, err := NewWithAdapter(mockDBAdapter{
+			QueryContextFn: func(ctx context.Context, query string, args ...interface{}) (Rows, error) {
+				*capturedQuery = query
+				return mockRows{
+					NextFn: func() bool { return false },
+				}, nil
+			},
+		}, brokenDialect{})
+		tt.AssertNoErr(t, err)
+		return c
+	}
+
+	t.Run("Query should build the select prefix for a custom dialect", func(t *testing.T) {
+		var capturedQuery string
+		c := newDB(t, &capturedQuery)
+
+		var users []testUser
+		err := c.Query(ctx, &users, "FROM users")
+
+		tt.AssertNoErr(t, err)
+		tt.AssertEqual(t, capturedQuery, "SELECT name, age FROM users")
+	})
+
+	t.Run("QueryOne should build the select prefix for a custom dialect", func(t *testing.T) {
+		var capturedQuery string
+		c := newDB(t, &capturedQuery)
+
+		var user testUser
+		err := c.QueryOne(ctx, &user, "FROM users")
+
+		tt.AssertEqual(t, err, ErrRecordNotFound)
+		tt.AssertEqual(t, capturedQuery, "SELECT name, age FROM users")
+	})
+
+	t.Run("QueryChunks should build the select prefix for a custom dialect", func(t *testing.T) {
+		var capturedQuery string
+		c := newDB(t, &capturedQuery)
+
+		err := c.QueryChunks(ctx, ChunkParser{
+			Query:     "FROM users",
+			ChunkSize: 10,
+			ForEachChunk: func(users []testUser) error {
+				return nil
+			},
+		})
+
+		tt.AssertNoErr(t, err)
+		tt.AssertEqual(t, capturedQuery, "SELECT name, age FROM users")
+	})
+}
